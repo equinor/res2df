@@ -129,10 +129,6 @@ Module Contents
    * keyword (str)
    * wgname (str or None)
 
-   When the summary is read from an ESMRY file, ``get_num`` is 0 for block
-   and completion vectors (their number depends on the grid dimensions,
-   which are not in the ESMRY file) and ``unit`` is as written to the file.
-
 
 .. py:function:: df2ressum(dframe: pandas.DataFrame, casename: str = 'SYNTHETIC') -> resdata.summary.Summary | None
 

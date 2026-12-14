@@ -69,6 +69,9 @@ _TOTAL_ROOTS = (
     "CPT", "CIT", "SIT", "SPT", "TIT", "TPT", "GMIT",
 )  # fmt: skip
 _SEGMENT_TOTAL_ROOTS = ("OFT", "GFT", "WFT")
+# Well completion vectors, such as WOPRL. Flow gives these the keyword
+# WOPRL__1 in the SMSPEC but the key WOPRL:<well>:1 in the ESMRY.
+_WELL_COMPLETION_VARIABLE = re.compile(r"W[OGWLV][PIGOLCF][RT]L")
 _LGR_TYPES = {
     SummaryKeyType.LOCAL_WELL,
     SummaryKeyType.LOCAL_BLOCK,
@@ -280,6 +283,23 @@ def _esmry_wgname(key_type: SummaryKeyType, qualifiers: list[str]) -> str:
     return ":".join(qualifiers)
 
 
+def _denormalize_key(key: str) -> str:
+    """The key of an ESMRY vector as it is in the SMSPEC.
+
+    The completion number of well completion vectors (WOPRL:WELL:1) is part of
+    the variable in the SMSPEC (WOPRL__1:WELL), padded with ``_`` to 3 digits
+    as flow does.
+    """
+    variable, *qualifiers = key.split(":")
+    if (
+        len(qualifiers) > 1
+        and qualifiers[-1].isdecimal()
+        and _WELL_COMPLETION_VARIABLE.fullmatch(variable)
+    ):
+        return ":".join([variable + qualifiers[-1].rjust(3, "_"), *qualifiers[:-1]])
+    return key
+
+
 def _is_total(variable: str, key_type: SummaryKeyType) -> bool:
     match key_type:
         case (
@@ -352,7 +372,7 @@ class _KeyedEsmry:
 
     Attributes:
         reader: Reader for the ESMRY file of the case.
-        key_names: The summary key at each keyword index.
+        key_names: The summary key at each keyword index, as in the ESMRY file.
         units: The unit at each keyword index.
         time_keyword_index: The keyword index of TIME.
         time_unit: The number of seconds per unit of TIME.
@@ -367,13 +387,18 @@ class _KeyedEsmry:
     time_unit: int
     restart: str | None
 
+    @cached_property
+    def _smspec_keys(self) -> list[str]:
+        """The key at each keyword index, named as in the SMSPEC."""
+        return [_denormalize_key(key) for key in self.key_names]
+
     @property
     def keys(self) -> list[str | None]:
-        return list(self.key_names)
+        return list(self._smspec_keys)
 
     @cached_property
     def by_key(self) -> dict[str, int]:
-        return {key: i for i, key in enumerate(self.key_names)}
+        return {key: i for i, key in enumerate(self._smspec_keys)}
 
     @cached_property
     def truncated_by_key(self) -> dict[str, int]:
@@ -392,7 +417,7 @@ class _KeyedEsmry:
         }
 
     def variable(self, index: int) -> str:
-        return self.key_names[index].split(":")[0]
+        return self._smspec_keys[index].split(":")[0]
 
     def meta(self, index: int) -> dict[str, Any]:
         """Metadata derived from the key as the ESMRY file has no summary spec.
@@ -401,7 +426,7 @@ class _KeyedEsmry:
         dimensions which are not in the ESMRY file, so they get 0, as do
         field, well and group vectors (which is what flow writes to NUMS).
         """
-        variable, *qualifiers = self.key_names[index].split(":")
+        variable, *qualifiers = self._smspec_keys[index].split(":")
         key_type = SummaryKeyType.from_variable(variable)
         meta: dict[str, Any] = {
             # flow leaves the unit of YEARS blank in the ESMRY file
@@ -423,6 +448,10 @@ class _KeyedEsmry:
         ):
             if qualifiers and qualifiers[-1].isdecimal():
                 meta["get_num"] = int(qualifiers[-1])
+        elif _WELL_COMPLETION_VARIABLE.fullmatch(variable[:5]):
+            completion = variable[5:].lstrip("_")
+            if completion.isdecimal():
+                meta["get_num"] = int(completion)
         elif key_type is SummaryKeyType.INTER_REGION:
             regions = qualifiers and re.fullmatch(r"(\d+)-(-?\d+)", qualifiers[0])
             if regions:

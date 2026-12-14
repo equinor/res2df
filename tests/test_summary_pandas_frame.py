@@ -878,6 +878,31 @@ def test_that_the_wgname_of_an_esmry_key_is_the_whole_well_or_group_name(key, wg
     assert frame.attrs["meta"][key]["wgname"] == wgname
 
 
+@pytest.mark.parametrize(
+    ("esmry_key", "key", "num"),
+    [
+        ("WOPRL:OP1:1", "WOPRL__1:OP1", 1),
+        ("WOPTL:WELL:COLON-1:12", "WOPTL_12:WELL:COLON-1", 12),
+        ("WGORL:OP1:123", "WGORL123:OP1", 123),
+    ],
+)
+def test_that_esmry_well_completion_keys_are_named_as_in_the_smspec(
+    esmry_key, key, num
+):
+    esmry = Esmry(
+        start_date=Date(1, 1, 2000, 0, 0, 0),
+        keys=["TIME", esmry_key],
+        units=["DAYS", "SM3"],
+        report_steps=[1],
+        ministeps=[0],
+        vectors=[[0.0], [1.0]],
+    )
+    frame = SummaryChain().add_esmry("CASE", esmry).frame("CASE")
+    assert list(frame.columns) == [key]
+    assert frame.attrs["meta"][key]["get_num"] == num
+    assert frame.attrs["meta"][key]["keyword"] == key.split(":")[0]
+
+
 @given(summaries())
 def test_that_an_esmry_file_gives_the_same_frame_as_the_smspec_and_unsmry(generated):
     smspec, unsmry = generated

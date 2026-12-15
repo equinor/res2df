@@ -166,103 +166,110 @@ def df(
 
     resvreportblockmatcher = re.compile(r"^\s*:\s*RESERVOIR VOLUMES.*$")
 
-    with Path(prtfile).open(encoding="utf-8") as prt_fh:
-        logger.info(
-            "Parsing file %s for blocks starting with %s REPORT REGION",
-            prtfile,
-            fipname,
-        )
-        for line in prt_fh:
-            matcheddate = re.match(ecl_datematcher, line)
-            if matcheddate is None:
-                matcheddate = re.match(opm_datematcher, line)
-            if matcheddate is not None:
-                newdate = datetime.date(
-                    year=int(matcheddate.group(3)),
-                    month=parse_month(matcheddate.group(2).upper()),
-                    day=int(matcheddate.group(1)),
-                )
-                if newdate != date:
-                    date = newdate
-                    logger.debug("Found date: %s", date)
+    try:
+        prt_fh = Path(prtfile).read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError:
+        try:
+            prt_fh = Path(prtfile).read_text(encoding="iso-8859-1").splitlines()
+        except ValueError as err:
+            raise ValueError(
+                f"Unsupported character encoding in file {Path(prtfile)}"
+            ) from err
+
+    logger.info(
+        "Parsing file %s for blocks starting with %s REPORT REGION",
+        prtfile,
+        fipname,
+    )
+    for line in prt_fh:
+        matcheddate = re.match(ecl_datematcher, line)
+        if matcheddate is None:
+            matcheddate = re.match(opm_datematcher, line)
+        if matcheddate is not None:
+            newdate = datetime.date(
+                year=int(matcheddate.group(3)),
+                month=parse_month(matcheddate.group(2).upper()),
+                day=int(matcheddate.group(1)),
+            )
+            if newdate != date:
+                date = newdate
+                logger.debug("Found date: %s", date)
+            continue
+
+        matchedfipnamereportblock = re.match(fipnamereportblockmatcher, line)
+        matchedfipreportblockmatcher = re.match(fipreportblockmatcher, line)
+        matchedresvreportblock = re.match(resvreportblockmatcher, line)
+
+        if matchedfipreportblockmatcher:
+            last_seen_region = matchedfipreportblockmatcher.group(1)
+
+        # FIP report
+        if matchedfipnamereportblock:
+            in_fip_report_block = True
+            region_index = int(matchedfipnamereportblock.group(1))
+            logger.debug("  Region report for region %s", region_index)
+            continue
+        if line.startswith(" ============================"):
+            in_fip_report_block = False
+            in_resv_report_block = False
+            continue
+
+        if in_fip_report_block:
+            interesting_strings = ["IN PLACE", "OUTFLOW", "MATERIAL"]
+            if not sum(string in line.upper() for string in interesting_strings):
+                # Skip if we are not on an interesting line.
                 continue
 
-            matchedfipnamereportblock = re.match(fipnamereportblockmatcher, line)
-            matchedfipreportblockmatcher = re.match(fipreportblockmatcher, line)
-            matchedresvreportblock = re.match(resvreportblockmatcher, line)
+            # The colons in the report block are not reliably included
+            # (differs by Eclipse version), even in the same PRT file. We
+            # insert them in fixed positions and hope for the best (if the
+            # ASCII table is actually dynamic with respect to content, this
+            # will fail)
+            line = line.strip()
+            if line[0] != ":":
+                line = ":" + line
+            # There should another colon somewhere between 25 - 27
+            # (depend on OPM/Eclipse version)
+            if ":" not in line[25:27] and len(line) > 26:
+                linechars = list(line)
+                linechars[26] = ":"
+                line = "".join(linechars)
 
-            if matchedfipreportblockmatcher:
-                last_seen_region = matchedfipreportblockmatcher.group(1)
+            fip_records.append(
+                [date, fipname, region_index, *list(report_block_lineparser(line))]
+            )
 
-            # FIP report
-            if matchedfipnamereportblock:
-                in_fip_report_block = True
-                region_index = int(matchedfipnamereportblock.group(1))
-                logger.debug("  Region report for region %s", region_index)
-                continue
-            if line.startswith(" ============================"):
-                in_fip_report_block = False
-                in_resv_report_block = False
-                continue
-
-            if in_fip_report_block:
-                interesting_strings = ["IN PLACE", "OUTFLOW", "MATERIAL"]
-                if not sum(string in line.upper() for string in interesting_strings):
-                    # Skip if we are not on an interesting line.
+        if resv:
+            # Reservoir pore volumes report block
+            if (
+                matchedresvreportblock
+                and last_seen_region is not None
+                and last_seen_region.upper() == fipname.upper()
+            ):
+                in_resv_report_block = True
+            if in_resv_report_block:
+                # Extract lines with only numbers in between colons
+                line_split = [part.strip() for part in line.split(":") if part.strip()]
+                if len(line_split) != 6:
+                    continue
+                try:
+                    int(line_split[0])
+                except ValueError:
+                    # Not the line we are looking for.
                     continue
 
-                # The colons in the report block are not reliably included
-                # (differs by Eclipse version), even in the same PRT file. We
-                # insert them in fixed positions and hope for the best (if the
-                # ASCII table is actually dynamic with respect to content, this
-                # will fail)
-                line = line.strip()
-                if line[0] != ":":
-                    line = ":" + line
-                # There should another colon somewhere between 25 - 27
-                # (depend on OPM/Eclipse version)
-                if ":" not in line[25:27] and len(line) > 26:
-                    linechars = list(line)
-                    linechars[26] = ":"
-                    line = "".join(linechars)
-
-                fip_records.append(
-                    [date, fipname, region_index, *list(report_block_lineparser(line))]
+                resv_records.append(
+                    {
+                        "DATE": date,
+                        "FIPNAME": fipname,
+                        "REGION": int(line_split[0]),
+                        "PORV_TOTAL": float_or_nan(line_split[1]),
+                        "HCPV_OIL": float_or_nan(line_split[2]),
+                        "WATPV_TOTAL": float_or_nan(line_split[3]),
+                        "HCPV_GAS": float_or_nan(line_split[4]),
+                        "HCPV_TOTAL": float_or_nan(line_split[5]),
+                    }
                 )
-
-            if resv:
-                # Reservoir pore volumes report block
-                if (
-                    matchedresvreportblock
-                    and last_seen_region is not None
-                    and last_seen_region.upper() == fipname.upper()
-                ):
-                    in_resv_report_block = True
-                if in_resv_report_block:
-                    # Extract lines with only numbers in between colons
-                    line_split = [
-                        part.strip() for part in line.split(":") if part.strip()
-                    ]
-                    if len(line_split) != 6:
-                        continue
-                    try:
-                        int(line_split[0])
-                    except ValueError:
-                        # Not the line we are looking for.
-                        continue
-
-                    resv_records.append(
-                        {
-                            "DATE": date,
-                            "FIPNAME": fipname,
-                            "REGION": int(line_split[0]),
-                            "PORV_TOTAL": float_or_nan(line_split[1]),
-                            "HCPV_OIL": float_or_nan(line_split[2]),
-                            "WATPV_TOTAL": float_or_nan(line_split[3]),
-                            "HCPV_GAS": float_or_nan(line_split[4]),
-                            "HCPV_TOTAL": float_or_nan(line_split[5]),
-                        }
-                    )
 
     df_fip = pd.DataFrame(
         data=fip_records,

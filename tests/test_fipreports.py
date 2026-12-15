@@ -770,6 +770,40 @@ def test_report_block_lineparser():
     assert int(tup[7]) == 22298026321
 
 
+def test_encoding(tmp_path, mocker, monkeypatch):
+    """Test fipreports when ISO-8859-1 encoding is used for input file"""
+
+    monkeypatch.chdir(tmp_path)
+
+    # Introduce a character ("ø") that is encoded differently in utf-8 and iso-8859-1
+    prt_str = Path(MOCKPRTFILE).read_text(encoding="utf-8").replace("Drogon", "Drøgon")
+
+    Path("iso_test.PRT").write_text(prt_str, encoding="iso-8859-1")
+
+    # With utf-8 encoding and character "ø":
+    Path("utf8_test.PRT").write_text(prt_str, encoding="utf-8")
+
+    mocker.patch(
+        "sys.argv",
+        ["res2csv", "fipreports", "-v", "iso_test.PRT", "-o", "iso_test.csv"],
+    )
+    res2csv.main()
+
+    mocker.patch(
+        "sys.argv",
+        ["res2csv", "fipreports", "-v", "utf8_test.PRT", "-o", "utf8_test.csv"],
+    )
+    res2csv.main()
+
+    # Check that the dataframes are equal:
+    assert Path("iso_test.csv").is_file()
+    assert Path("utf8_test.csv").is_file()
+    iso_df = pd.read_csv("iso_test.csv")
+    utf8_df = pd.read_csv("utf8_test.csv")
+
+    pd.testing.assert_frame_equal(iso_df, utf8_df)
+
+
 def test_cmdline(tmp_path, mocker, monkeypatch):
     """Test command line interface"""
     monkeypatch.chdir(tmp_path)

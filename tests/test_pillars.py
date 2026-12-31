@@ -249,6 +249,62 @@ PILLARS_GAS_IN_WATER = pd.DataFrame(
             [{"PILLAR": "1-1", "OWC": 951, "GOC": 940}],
             id="sgascutoff_0.75",
         ),
+        pytest.param(
+            pd.DataFrame(
+                columns=["PILLAR", "SWAT", "SOIL", "SGAS", "Z"],
+                data=[
+                    ["1-1", 0.1, 0.1, 0.8, 940],
+                    ["1-1", 0.2, 0.8, 0.0, 950],
+                    ["1-1", 0.8, 0.2, 0.0, 955],
+                    ["2-1", 0.2, 0.8, 0.0, 960],
+                    ["2-1", 0.9, 0.1, 0.0, 965],
+                    ["3-1", 0.1, 0.1, 0.8, 930],
+                    ["3-1", 0.2, 0.8, 0.0, 935],
+                ],
+            ),
+            {},
+            [
+                {"PILLAR": "1-1", "OWC": 950.0, "GOC": 940.0},
+                {"PILLAR": "2-1", "OWC": 960.0, "GOC": float("nan")},
+                {"PILLAR": "3-1", "OWC": float("nan"), "GOC": 930.0},
+            ],
+            id="mixed_pillars_owc_and_goc",
+        ),
+        pytest.param(
+            pd.DataFrame(
+                columns=["PILLAR", "SWAT", "SOIL", "SGAS", "Z"],
+                data=[
+                    ["1-1", 0.2, 0.8, 0.0, 960],
+                    ["1-1", 0.9, 0.1, 0.0, 965],
+                    ["2-1", 0.1, 0.1, 0.8, 930],
+                    ["2-1", 0.2, 0.8, 0.0, 935],
+                ],
+            ),
+            {},
+            [
+                {"PILLAR": "1-1", "OWC": 960.0, "GOC": float("nan")},
+                {"PILLAR": "2-1", "OWC": float("nan"), "GOC": 930.0},
+            ],
+            id="disjoint_pillars_owc_only_and_goc_only",
+        ),
+        pytest.param(
+            pd.DataFrame(
+                columns=["PILLAR", "EQLNUM", "SWAT", "SOIL", "SGAS", "Z"],
+                data=[
+                    ["1-1", 1, 0.1, 0.1, 0.8, 940],
+                    ["1-1", 1, 0.2, 0.8, 0.0, 950],
+                    ["1-1", 1, 0.8, 0.2, 0.0, 955],
+                    ["1-1", 2, 0.2, 0.8, 0.0, 1960],
+                    ["1-1", 2, 0.9, 0.1, 0.0, 1965],
+                ],
+            ),
+            {"region": "EQLNUM"},
+            [
+                {"PILLAR": "1-1", "EQLNUM": 1, "OWC": 950, "GOC": 940.0},
+                {"PILLAR": "1-1", "EQLNUM": 2, "OWC": 1960, "GOC": float("nan")},
+            ],
+            id="mixed_pillars_with_region",
+        ),
     ],
 )
 def test_compute_pillar_contacts(pillar_df, args, expectedrows):

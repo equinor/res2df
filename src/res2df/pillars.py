@@ -315,7 +315,7 @@ def compute_pillar_contacts(
         return owc
     if owc.empty and not goc.empty:
         return goc
-    return owc.merge(goc)
+    return owc.merge(goc, on=groupbies, how="outer")
 
 
 def fill_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
